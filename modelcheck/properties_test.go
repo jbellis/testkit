@@ -163,6 +163,58 @@ func TestStopping(t *testing.T) {
 	}
 }
 
+// The stopping chunk has already been merged: its edges must remain usable,
+// while the rest of the frontier has an unknown future.
+func TestStoppingMidLevelFrontier(t *testing.T) {
+	sys := New(vertex("a")).
+		Actor(graph{"walk", []graphMove{
+			{"a", "go", "b"}, {"a", "go", "c"}, {"b", "go", "b"},
+		}}).
+		Actor(graph{"trigger", []graphMove{{"b", "go", "goal"}}}).
+		Reachable("hit", func(v vertex) bool { return v == "goal" }).
+		Recoverable("never", func(vertex) bool { return false }).
+		Recoverable("walk trap", func(vertex) bool { return false }, "walk").
+		Acyclic("no cycle")
+
+	var previous Result[vertex]
+	for _, workers := range []int{1, 4} {
+		res := sys.Explore(Options{Workers: workers, StopOnProperty: "hit"})
+		if workers == 4 && !reflect.DeepEqual(previous, res) {
+			t.Fatalf("worker results differ: %#v %#v", previous, res)
+		}
+		previous = res
+		wantWitness := []Step[vertex]{
+			{State: "a"},
+			{Actor: "walk", Move: "go b", State: "b"},
+			{Actor: "trigger", Move: "go goal", State: "goal"},
+		}
+		witness, ok := res.Witness("hit")
+		if !res.Truncated || res.States != 4 || res.Edges != 4 || !ok ||
+			!reflect.DeepEqual(witness, wantWitness) {
+			t.Fatalf("workers %d: result %#v, witness %#v", workers, res, witness)
+		}
+		if v, ok := res.Violation("never"); ok {
+			t.Fatalf("unknown frontier reported as trap: %#v", v)
+		}
+		// Ignoring the trigger edge isolates b from the unknown frontier, so
+		// its known self-loop is a trap even though c is still unexplored.
+		trap, ok := res.Violation("walk trap")
+		if !ok || trap.Kind != "recoverable" || len(trap.Trace) != 2 || trap.Trace[1].State != "b" {
+			t.Fatalf("workers %d: expected trap at b: %#v", workers, trap)
+		}
+		cycle, ok := res.Violation("no cycle")
+		wantCycle := []Step[vertex]{
+			{State: "a"},
+			{Actor: "walk", Move: "go b", State: "b"},
+			{Actor: "walk", Move: "go b", State: "b"},
+		}
+		if !ok || cycle.Kind != "acyclic" || cycle.CycleStart != 1 ||
+			!reflect.DeepEqual(cycle.Trace, wantCycle) {
+			t.Fatalf("workers %d: expected self-loop at b: %#v", workers, cycle)
+		}
+	}
+}
+
 func TestAcyclicExcludedActor(t *testing.T) {
 	sys := New(
 		vertex("a"),
