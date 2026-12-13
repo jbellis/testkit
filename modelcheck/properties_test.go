@@ -4,6 +4,7 @@ package modelcheck
 
 import (
 	"errors"
+	"iter"
 	"reflect"
 	"testing"
 )
@@ -74,6 +75,73 @@ func TestAcyclic(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAcyclicDisconnected(t *testing.T) {
+	tests := []struct {
+		name     string
+		sys      *System[vertex]
+		property string
+		start    int
+		trace    []Step[vertex]
+	}{
+		{
+			name: "later initial root",
+			sys: New(vertex("a"), vertex("b")).
+				Actor(graph{"g", []graphMove{{"b", "go", "b"}}}).Acyclic("cycle"),
+			property: "cycle",
+			trace:    []Step[vertex]{{State: "b"}, {Actor: "g", Move: "go b", State: "b"}},
+		},
+		{
+			name: "excluded bridge",
+			sys: New(vertex("a")).
+				Actor(graph{"bridge", []graphMove{{"a", "go", "b"}}}).
+				Actor(graph{"work", []graphMove{{"b", "go", "c"}, {"c", "go", "b"}}}).
+				Acyclic("work acyclic", "work"),
+			property: "work acyclic",
+			start:    1,
+			trace: []Step[vertex]{
+				{State: "a"},
+				{Actor: "bridge", Move: "go b", State: "b"},
+				{Actor: "work", Move: "go c", State: "c"},
+				{Actor: "work", Move: "go b", State: "b"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, workers := range []int{1, 4} {
+				v, ok := tt.sys.Explore(Options{Workers: workers}).Violation(tt.property)
+				if !ok || v.Kind != "acyclic" || v.CycleStart != tt.start ||
+					!reflect.DeepEqual(v.Trace, tt.trace) {
+					t.Fatalf("workers %d: violation = %#v, found = %v", workers, v, ok)
+				}
+			}
+		})
+	}
+}
+
+type sameNameCycleActor struct{}
+
+func (sameNameCycleActor) Name() string { return "g" }
+
+func (sameNameCycleActor) Moves(s vertex) iter.Seq2[string, vertex] {
+	return func(yield func(string, vertex) bool) {
+		if s == "a" && yield("step", "a") {
+			yield("step", "b")
+		}
+	}
+}
+
+func TestAcyclicSameNameMoveOrdinal(t *testing.T) {
+	want := []Step[vertex]{{State: "a"}, {Actor: "g", Move: "step", State: "a"}}
+	for _, workers := range []int{1, 4} {
+		v, ok := New(vertex("a")).Actor(sameNameCycleActor{}).Acyclic("cycle").
+			Explore(Options{Workers: workers}).Violation("cycle")
+		if !ok || v.Kind != "acyclic" || v.CycleStart != 0 || !reflect.DeepEqual(v.Trace, want) {
+			t.Fatalf("workers %d: violation = %#v, found = %v", workers, v, ok)
+		}
 	}
 }
 
