@@ -225,3 +225,33 @@ func TestReachableWitness(t *testing.T) {
 		}
 	}
 }
+
+func TestReachableInitialWitness(t *testing.T) {
+	res := New(vertex("start")).
+		Reachable("at start", func(v vertex) bool { return v == "start" }).
+		Explore(Options{})
+	trace, ok := res.Witness("at start")
+	if !ok || len(trace) != 1 || trace[0].State != "start" {
+		t.Fatalf("initial witness: ok = %v, trace = %#v", ok, trace)
+	}
+}
+
+func TestReachableBatchedWitnesses(t *testing.T) {
+	sys := New(vertex("root")).Actor(graph{"g", []graphMove{
+		{"root", "go", "a"},
+		{"root", "go", "b"},
+		{"root", "go", "c"},
+		{"b", "go", "d"},
+	}}).
+		Reachable("non-first", func(v vertex) bool { return v == "b" }).
+		Reachable("earliest", func(v vertex) bool { return v == "b" || v == "c" || v == "d" })
+	for _, workers := range []int{1, 4} {
+		res := sys.Explore(Options{Workers: workers})
+		for _, name := range []string{"non-first", "earliest"} {
+			trace, ok := res.Witness(name)
+			if !ok || len(trace) != 2 || trace[len(trace)-1].State != "b" {
+				t.Errorf("workers %d, %s: ok = %v, trace = %#v", workers, name, ok, trace)
+			}
+		}
+	}
+}
