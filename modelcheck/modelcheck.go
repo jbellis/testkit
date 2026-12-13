@@ -73,6 +73,7 @@ type System[S State[S]] struct {
 	initial      []S
 	actors       []Actor[S]
 	names        map[string]bool
+	propNames    map[string]bool
 	invariants   []invariant[S]
 	recoverables []recoverable[S]
 	reachables   []reachable[S]
@@ -81,7 +82,7 @@ type System[S State[S]] struct {
 
 // New starts a system from one or more initial states.
 func New[S State[S]](initial ...S) *System[S] {
-	return &System[S]{initial: initial, names: map[string]bool{}}
+	return &System[S]{initial: initial, names: map[string]bool{}, propNames: map[string]bool{}}
 }
 
 // Actor registers a. Registering two actors with the same name panics.
@@ -125,8 +126,10 @@ func (at attached[S, C]) Moves(s S) iter.Seq2[string, S] {
 // Invariant requires ok to return nil in every reachable state. Only the
 // shallowest violating state is reported. ok is pure and may run on several
 // goroutines at once (see State); return an error rather than calling
-// t.FailNow, which would end an exploration worker.
+// t.FailNow, which would end an exploration worker. Registering a property
+// with the same name as any other property panics.
 func (sys *System[S]) Invariant(name string, ok func(S) error) *System[S] {
+	sys.registerProperty(name)
 	sys.invariants = append(sys.invariants, invariant[S]{name: name, ok: ok})
 	return sys
 }
@@ -137,8 +140,10 @@ func (sys *System[S]) Invariant(name string, ok func(S) error) *System[S] {
 // naming only the actors that are expected to do the recovering checks that the
 // system does not depend on anything else going right. Explore panics if a
 // named actor is not registered. goal is pure and may run on several
-// goroutines at once (see State); it must not call t.FailNow.
+// goroutines at once (see State); it must not call t.FailNow. Registering a
+// property with the same name as any other property panics.
 func (sys *System[S]) Recoverable(name string, goal func(S) bool, actors ...string) *System[S] {
+	sys.registerProperty(name)
 	sys.recoverables = append(
 		sys.recoverables,
 		recoverable[S]{name: name, goal: goal, actors: actors},
@@ -147,17 +152,28 @@ func (sys *System[S]) Recoverable(name string, goal func(S) bool, actors ...stri
 }
 
 // Reachable requires at least one reachable state to satisfy goal. Like
-// invariants, goal must be pure and safe for concurrent calls.
+// invariants, goal must be pure and safe for concurrent calls. Registering a
+// property with the same name as any other property panics.
 func (sys *System[S]) Reachable(name string, goal func(S) bool) *System[S] {
+	sys.registerProperty(name)
 	sys.reachables = append(sys.reachables, reachable[S]{name, goal})
 	return sys
 }
 
 // Acyclic requires the graph of moves by the named actors to contain no cycle.
 // With no actors named all actors count. Explore panics for unknown actors.
+// Registering a property with the same name as any other property panics.
 func (sys *System[S]) Acyclic(name string, actors ...string) *System[S] {
+	sys.registerProperty(name)
 	sys.acyclics = append(sys.acyclics, acyclic{name, actors})
 	return sys
+}
+
+func (sys *System[S]) registerProperty(name string) {
+	if sys.propNames[name] {
+		panic(fmt.Sprintf("modelcheck: duplicate property %q", name))
+	}
+	sys.propNames[name] = true
 }
 
 // Options bounds an exploration.
@@ -212,7 +228,7 @@ type Result[S any] struct {
 	Coverage      map[string]int       // "actor/verb" -> times the move was taken; verb is the move name up to its first space
 }
 
-// Violation returns the first violation of the named property, if any.
+// Violation returns the violation of the named property, if any.
 func (res Result[S]) Violation(property string) (Violation[S], bool) {
 	for _, v := range res.Violations {
 		if v.Property == property {
