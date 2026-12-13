@@ -459,6 +459,109 @@ func TestReplayRechecksTheViolatedProperty(t *testing.T) {
 	expectPanic(t, "no longer violates", func() { sys.Explore(Options{Workers: 1}) })
 }
 
+// changingRootKey models a Key that changes between admission and replay.
+type changingRootKey struct{ calls *atomic.Int32 }
+
+func (s changingRootKey) Clone() changingRootKey { return s }
+func (s changingRootKey) Key() string            { return fmt.Sprint(s.calls.Add(1)) }
+
+func TestReplayChecksInitialStateKey(t *testing.T) {
+	for _, exact := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exact=%v", exact), func(t *testing.T) {
+			sys := New(changingRootKey{calls: &atomic.Int32{}}).
+				Invariant("always fails", func(changingRootKey) error {
+					return errors.New("violation")
+				})
+			expectPanic(t, "replaying initial state 0 (node 0) reached a state whose Key differs",
+				func() { sys.Explore(Options{Workers: 1, ExactKeys: exact}) })
+		})
+	}
+}
+
+// clearingRoot preserves its Key while losing the property-relevant field on replay.
+type clearingRoot struct {
+	armed  *atomic.Bool
+	hidden bool
+}
+
+func (s clearingRoot) Clone() clearingRoot {
+	if s.armed.Load() {
+		s.hidden = false
+	}
+	return s
+}
+
+func (clearingRoot) Key() string { return "root" }
+
+func TestReplayRechecksInitialStateViolation(t *testing.T) {
+	armed := &atomic.Bool{}
+	sys := New(clearingRoot{armed: armed, hidden: true}).
+		Invariant("hidden unset", func(s clearingRoot) error {
+			if s.hidden {
+				armed.Store(true)
+				return errors.New("hidden is set")
+			}
+			return nil
+		})
+	expectPanic(t, "no longer violates it", func() { sys.Explore(Options{Workers: 1}) })
+}
+
+// replayDrift yields one successor during exploration, then either keeps
+// changing it on each replay or returns the same changed successor each time.
+type replayDrift struct {
+	calls *atomic.Int32
+	vary  bool
+}
+
+func (replayDrift) Name() string { return "drift" }
+func (d replayDrift) Moves(c counter) iter.Seq2[string, counter] {
+	return func(yield func(string, counter) bool) {
+		if c.n != 0 {
+			return
+		}
+		call := d.calls.Add(1)
+		c.n = 1
+		if call > 1 {
+			c.n = 2
+			if d.vary {
+				c.n = int(call)
+			}
+		}
+		yield("add", c)
+	}
+}
+
+func TestReplayMismatchRepeatedReplays(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, unwanted string
+		vary                 bool
+	}{
+		{"different", "two replays of the step differ", "repeated replays agree", true},
+		{
+			"same", "repeated replays agree with each other; set Options.ExactKeys",
+			"two replays of the step differ", false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sys := New(counter{}).Actor(replayDrift{calls: &atomic.Int32{}, vary: tc.vary}).
+				Invariant("n != 1", func(c counter) error {
+					if c.n == 1 {
+						return errors.New("n is 1")
+					}
+					return nil
+				})
+			var msg string
+			func() {
+				defer func() { msg = fmt.Sprint(recover()) }()
+				sys.Explore(Options{Workers: 1, ExactKeys: false})
+			}()
+			if !strings.Contains(msg, tc.want) || strings.Contains(msg, tc.unwanted) {
+				t.Errorf("panic = %q, want %q and no %q", msg, tc.want, tc.unwanted)
+			}
+		})
+	}
+}
+
 func TestFirstDiff(t *testing.T) {
 	for _, tc := range []struct {
 		name, a, b, want string
