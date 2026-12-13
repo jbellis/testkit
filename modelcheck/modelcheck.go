@@ -102,7 +102,9 @@ func (at attached[S, C]) Name() string { return at.inner.Name() }
 
 func (at attached[S, C]) Moves(s S) iter.Seq2[string, S] {
 	return func(yield func(string, S) bool) {
-		for name, c := range at.inner.Moves(at.get(s)) {
+		// Moves may mutate its input; isolate the projection so each setter
+		// clones the pristine whole state, including any aliased components.
+		for name, c := range at.inner.Moves(at.get(s).Clone()) {
 			if !yield(name, at.set(s.Clone(), c)) {
 				return
 			}
