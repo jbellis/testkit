@@ -225,3 +225,50 @@ func TestReachableWitness(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicatePropertyNames(t *testing.T) {
+	registrations := []struct {
+		name string
+		add  func(*System[counter])
+	}{
+		{
+			"invariant",
+			func(sys *System[counter]) { sys.Invariant("p", func(counter) error { return nil }) },
+		},
+		{
+			"recoverable",
+			func(sys *System[counter]) { sys.Recoverable("p", func(counter) bool { return true }) },
+		},
+		{
+			"reachable",
+			func(sys *System[counter]) { sys.Reachable("p", func(counter) bool { return true }) },
+		},
+		{"acyclic", func(sys *System[counter]) { sys.Acyclic("p") }},
+	}
+	for _, first := range registrations {
+		for _, second := range registrations {
+			t.Run(first.name+"/"+second.name, func(t *testing.T) {
+				sys := New(counter{})
+				first.add(sys)
+				defer func() {
+					if got := recover(); got != `modelcheck: duplicate property "p"` {
+						t.Errorf("panic = %v, want duplicate property p", got)
+					}
+				}()
+				second.add(sys)
+			})
+		}
+	}
+}
+
+func TestDuplicateReachableWitness(t *testing.T) {
+	sys := New(counter{}).Actor(adder{"add", 1, 3}).
+		Reachable("goal", func(c counter) bool { return c.n == 1 })
+	defer func() {
+		if got := recover(); got != `modelcheck: duplicate property "goal"` {
+			t.Errorf("panic = %v, want duplicate property goal", got)
+		}
+	}()
+	// A second goal at depth three must not overwrite the depth-one witness.
+	sys.Reachable("goal", func(c counter) bool { return c.n == 3 })
+}
