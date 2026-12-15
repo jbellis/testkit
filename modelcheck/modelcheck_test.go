@@ -5,6 +5,7 @@ package modelcheck
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"strings"
 	"testing"
 )
@@ -229,6 +230,113 @@ func TestAttachLens(t *testing.T) {
 	}
 	if _, ok := res.Coverage["inner/add"]; !ok {
 		t.Errorf("coverage = %v, want the attached actor under its own name", res.Coverage)
+	}
+}
+
+// attachComponent is mutable so projecting it can expose the enclosing state.
+type attachComponent struct{ n int }
+
+func (c *attachComponent) Clone() *attachComponent { return &attachComponent{n: c.n} }
+func (c *attachComponent) Key() string             { return fmt.Sprint(c.n) }
+
+type attachWhole struct {
+	a, b      *attachComponent
+	aggregate int
+}
+
+func (w attachWhole) Clone() attachWhole {
+	a := w.a.Clone()
+	b := a
+	if w.a != w.b {
+		b = w.b.Clone()
+	}
+	return attachWhole{a: a, b: b, aggregate: w.aggregate}
+}
+
+func (w attachWhole) Key() string {
+	return fmt.Sprintf("a=%d b=%d aggregate=%d", w.a.n, w.b.n, w.aggregate)
+}
+
+type mutatingComponentActor struct{ two bool }
+
+func (mutatingComponentActor) Name() string { return "mutator" }
+func (a mutatingComponentActor) Moves(c *attachComponent) iter.Seq2[string, *attachComponent] {
+	return func(yield func(string, *attachComponent) bool) {
+		if c.n != 0 {
+			return
+		}
+		c.n = 1
+		if !yield("set 1", c.Clone()) || !a.two {
+			return
+		}
+		c.n = 2
+		yield("set 2", c.Clone())
+	}
+}
+
+func TestAttachPreservesAliasedSibling(t *testing.T) {
+	c := &attachComponent{}
+	initial := attachWhole{a: c, b: c}
+	get := func(w attachWhole) *attachComponent { return w.a }
+	set := func(w attachWhole, c *attachComponent) attachWhole { w.a = c; return w }
+	sys := New(initial).Attach(get, set, mutatingComponentActor{}).
+		Invariant("sibling unchanged", func(w attachWhole) error {
+			if w.b.n != 0 {
+				return fmt.Errorf("sibling = %d, want 0", w.b.n)
+			}
+			return nil
+		})
+	res := sys.Explore(Options{Workers: 1})
+	if len(res.Violations) != 0 || res.States != 2 {
+		t.Errorf("states = %d, violations: %s", res.States, formatAll(res.Violations))
+	}
+	if initial.a.n != 0 || initial.b.n != 0 || initial.a != initial.b {
+		t.Errorf("initial state mutated: %+v", initial)
+	}
+	actor := attached[attachWhole, *attachComponent]{get, set, mutatingComponentActor{}}
+	for _, w := range actor.Moves(initial) {
+		if w.a.n != 1 || w.b.n != 0 {
+			t.Errorf("successor = (%d, %d), want (1, 0)", w.a.n, w.b.n)
+		}
+	}
+	if initial.a.n != 0 || initial.b.n != 0 {
+		t.Errorf("Moves mutated initial: (%d, %d)", initial.a.n, initial.b.n)
+	}
+}
+
+func TestAttachEachSuccessorUsesPristineWhole(t *testing.T) {
+	c := &attachComponent{}
+	initial := attachWhole{a: c, b: c}
+	get := func(w attachWhole) *attachComponent { return w.a }
+	set := func(w attachWhole, c *attachComponent) attachWhole {
+		w.aggregate = w.a.n + c.n
+		w.a = c
+		return w
+	}
+	actor := mutatingComponentActor{two: true}
+	sys := New(initial).Attach(get, set, actor).
+		Invariant("aggregate from old component", func(w attachWhole) error {
+			if w.aggregate != w.a.n || w.b.n != 0 {
+				return fmt.Errorf("a=%d b=%d aggregate=%d", w.a.n, w.b.n, w.aggregate)
+			}
+			return nil
+		})
+	res := sys.Explore(Options{Workers: 1})
+	if len(res.Violations) != 0 || res.States != 3 {
+		t.Errorf("states = %d, violations: %s", res.States, formatAll(res.Violations))
+	}
+	var got []int
+	for _, w := range (attached[attachWhole, *attachComponent]{get, set, actor}).Moves(initial) {
+		got = append(got, w.a.n)
+		if w.aggregate != w.a.n || w.b.n != 0 {
+			t.Errorf("successor a=%d b=%d aggregate=%d", w.a.n, w.b.n, w.aggregate)
+		}
+	}
+	if fmt.Sprint(got) != "[1 2]" {
+		t.Errorf("successors = %v, want [1 2]", got)
+	}
+	if initial.a.n != 0 || initial.b.n != 0 {
+		t.Errorf("initial state mutated: (%d, %d)", initial.a.n, initial.b.n)
 	}
 }
 
