@@ -105,15 +105,13 @@ func (rp *replayer[S]) mismatch(i int32, got string) string {
 func firstDiff(a, b string) string {
 	la, lb := strings.Split(a, "\n"), strings.Split(b, "\n")
 	for j := range max(len(la), len(lb)) {
-		var x, y string
-		if j < len(la) {
-			x = la[j]
-		}
-		if j < len(lb) {
-			y = lb[j]
-		}
-		if x != y {
-			return fmt.Sprintf("line %d: %q vs %q", j+1, x, y)
+		switch {
+		case j >= len(la):
+			return fmt.Sprintf("line %d: <missing> vs %q", j+1, lb[j])
+		case j >= len(lb):
+			return fmt.Sprintf("line %d: %q vs <missing>", j+1, la[j])
+		case la[j] != lb[j]:
+			return fmt.Sprintf("line %d: %q vs %q", j+1, la[j], lb[j])
 		}
 	}
 	return "none"

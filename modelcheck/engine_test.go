@@ -458,3 +458,23 @@ func TestReplayRechecksTheViolatedProperty(t *testing.T) {
 	})
 	expectPanic(t, "no longer violates", func() { sys.Explore(Options{Workers: 1}) })
 }
+
+func TestFirstDiff(t *testing.T) {
+	for _, tc := range []struct {
+		name, a, b, want string
+	}{
+		{"identical", "a\nb", "a\nb", "none"},
+		{"middle line", "a\nb\nc", "a\nx\nc", `line 2: "b" vs "x"`},
+		{"extra line in b", "a", "a\nb", `line 2: <missing> vs "b"`},
+		{"extra line in a", "a\nb", "a", `line 2: "b" vs <missing>`},
+		{"trailing newline in b", "x", "x\n", `line 2: <missing> vs ""`},
+		{"trailing newline in a", "x\n", "x", `line 2: "" vs <missing>`},
+		{"second trailing newline", "x\n", "x\n\n", `line 3: <missing> vs ""`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := firstDiff(tc.a, tc.b); got != tc.want {
+				t.Errorf("firstDiff(%q, %q) = %q, want %q", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}
