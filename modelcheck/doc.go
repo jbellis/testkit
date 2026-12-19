@@ -10,11 +10,12 @@
 // restatement of them. Only what cannot be called (I/O, remote handlers) is
 // hand-modelled.
 //
-// Exploration is breadth-first and deduplicated by State.Key, so the trace
-// reported for a violation is a shortest one. An Invariant must hold in every
-// reachable state, and a Reachable goal must hold in at least one. A
-// Recoverable goal must stay reachable from every state using only the named
-// actors, and Acyclic checks those actors for cycles.
+// Exploration is breadth-first and deduplicated by State.Key, so the path to
+// an Invariant or Recoverable violation is shortest. For an Acyclic violation,
+// the path to the cycle is shortest, but the cycle itself need not be. An
+// Invariant must hold in every reachable state, and a Reachable goal must hold
+// in at least one. A Recoverable goal must stay reachable from every state
+// using only the named actors, and Acyclic checks those actors for cycles.
 // Result.Witness returns the shortest trace to a Reachable goal found by a run,
 // even when exploration stopped early.
 //
