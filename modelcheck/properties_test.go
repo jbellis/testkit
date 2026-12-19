@@ -128,8 +128,8 @@ func (sameNameCycleActor) Name() string { return "g" }
 
 func (sameNameCycleActor) Moves(s vertex) iter.Seq2[string, vertex] {
 	return func(yield func(string, vertex) bool) {
-		if s == "a" && yield("step", "a") {
-			yield("step", "b")
+		if s == "a" && yield("step", "b") {
+			yield("step", "a")
 		}
 	}
 }
@@ -360,12 +360,16 @@ func TestReachableBatchedWitnesses(t *testing.T) {
 	}}).
 		Reachable("non-first", func(v vertex) bool { return v == "b" }).
 		Reachable("earliest", func(v vertex) bool { return v == "b" || v == "c" || v == "d" })
+	want := []Step[vertex]{{State: "root"}, {Actor: "g", Move: "go b", State: "b"}}
 	for _, workers := range []int{1, 4} {
 		res := sys.Explore(Options{Workers: workers})
 		for _, name := range []string{"non-first", "earliest"} {
 			trace, ok := res.Witness(name)
-			if !ok || len(trace) != 2 || trace[len(trace)-1].State != "b" {
-				t.Errorf("workers %d, %s: ok = %v, trace = %#v", workers, name, ok, trace)
+			if !ok || !reflect.DeepEqual(trace, want) {
+				t.Errorf(
+					"workers %d, %s: ok = %v, trace = %#v, want %#v",
+					workers, name, ok, trace, want,
+				)
 			}
 		}
 	}
