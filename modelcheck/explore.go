@@ -38,9 +38,11 @@ type stateGraph struct {
 	goal    [][]bool // per recoverable, the goal evaluated once at discovery
 
 	// Edges in CSR form: node i owns edgeTo[edgeStart[i]:edgeStart[i+1]].
-	edgeStart   []uint32
-	edgeLabel   []int32
-	edgeTo      []int32
+	edgeStart []uint32
+	edgeLabel []int32
+	edgeTo    []int32
+	// Only cycle replay reads edge ordinals, so runs without Acyclic properties
+	// do not allocate this column.
 	edgeOrdinal []uint16
 
 	labels []label
@@ -341,7 +343,9 @@ func (e *explorer[S]) merge(from int, succs []succ[S], next *[]S) {
 		}
 		g.edgeLabel = append(g.edgeLabel, id)
 		g.edgeTo = append(g.edgeTo, to)
-		g.edgeOrdinal = append(g.edgeOrdinal, e.seenN[id])
+		if len(e.sys.acyclics) > 0 {
+			g.edgeOrdinal = append(g.edgeOrdinal, e.seenN[id])
+		}
 	}
 }
 
