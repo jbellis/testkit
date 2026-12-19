@@ -54,8 +54,12 @@ func TestMaxDepthBoundary(t *testing.T) {
 }
 
 func TestMaxStatesUnknownFutureAndCoverage(t *testing.T) {
+	// stay follows refuse from root 0, so breaking out of the refusal
+	// branch instead of skipping that one successor would drop stay's
+	// coverage and fail below. return stays so the unknown marker on 0
+	// still propagates back to 1.
 	res := New(vertex("0")).Actor(graph{name: "walk", moves: []graphMove{
-		{"0", "admit", "1"}, {"0", "refuse", "2"}, {"1", "return", "0"},
+		{"0", "admit", "1"}, {"0", "refuse", "2"}, {"0", "stay", "0"}, {"1", "return", "0"},
 	}}).Recoverable("unreachable", func(vertex) bool { return false }).
 		Explore(Options{MaxStates: 2})
 	if res.States != 2 || !res.Truncated {
@@ -65,7 +69,7 @@ func TestMaxStatesUnknownFutureAndCoverage(t *testing.T) {
 	if len(res.Violations) != 0 {
 		t.Errorf("violations = %s, want none", formatAll(res.Violations))
 	}
-	for _, key := range []string{"walk/admit", "walk/refuse", "walk/return"} {
+	for _, key := range []string{"walk/admit", "walk/refuse", "walk/stay", "walk/return"} {
 		if res.Coverage[key] != 1 {
 			t.Errorf("Coverage[%q] = %d, want 1", key, res.Coverage[key])
 		}
