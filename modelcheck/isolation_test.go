@@ -65,22 +65,36 @@ func TestAttachRegistersActorName(t *testing.T) {
 }
 
 func TestAttachSetterReceivesFreshCloneForEachSuccessor(t *testing.T) {
-	parent := mutableState{[]int{0}}
-	sys := New(parent).Attach(
+	initial := mutableState{[]int{0}}
+	res := New(initial).Attach(
 		func(s mutableState) counter { return counter{n: s.values[0]} },
 		func(s mutableState, c counter) mutableState { s.values[0] = c.n; return s },
 		duplicateNames{},
-	)
-	var successors []mutableState
-	for _, s := range sys.actors[0].Moves(parent) {
-		successors = append(successors, s)
+	).Invariant("not one", func(s mutableState) error {
+		if s.values[0] == 1 {
+			return errors.New("one")
+		}
+		return nil
+	}).Invariant("not two", func(s mutableState) error {
+		if s.values[0] == 2 {
+			return errors.New("two")
+		}
+		return nil
+	}).Explore(Options{Workers: 1, MaxDepth: 1})
+	if len(res.Violations) != 2 {
+		t.Fatalf("violations = %d, want 2", len(res.Violations))
 	}
-	if len(successors) != 2 {
-		t.Fatalf("successors = %d, want 2", len(successors))
+	for i, v := range res.Violations {
+		if len(v.Trace) != 2 {
+			t.Fatalf("trace %d has %d steps, want 2", i, len(v.Trace))
+		}
+		got := []int{v.Trace[0].State.values[0], v.Trace[1].State.values[0]}
+		if want := []int{0, i + 1}; !reflect.DeepEqual(got, want) {
+			t.Errorf("trace %d = %v, want %v", i, got, want)
+		}
 	}
-	got := []int{parent.values[0], successors[0].values[0], successors[1].values[0]}
-	if !reflect.DeepEqual(got, []int{0, 1, 2}) {
-		t.Errorf("parent and successors = %v, want [0 1 2]", got)
+	if initial.values[0] != 0 {
+		t.Errorf("initial state = %v after exploration, want [0]", initial.values)
 	}
 }
 
