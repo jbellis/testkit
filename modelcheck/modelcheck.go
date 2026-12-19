@@ -69,6 +69,8 @@ type recoverable[S any] struct {
 
 // System is a model under construction: initial states, actors and
 // properties. Build one with New and the chained methods, then Explore it.
+// Call New once for each variant: a copied System value shares its registered
+// actors and properties with the original, so the copies are not independent.
 type System[S State[S]] struct {
 	initial      []S
 	actors       []Actor[S]
