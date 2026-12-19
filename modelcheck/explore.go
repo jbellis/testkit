@@ -393,9 +393,15 @@ func (e *explorer[S]) evaluate(states []S, base int) {
 	for i := range goals {
 		goals[i] = make([]bool, len(states))
 	}
-	witnesses := make([][]bool, len(sys.reachables))
-	for i := range witnesses {
-		witnesses[i] = make([]bool, len(states))
+	var seeking []int
+	for i := range sys.reachables {
+		if e.reachWitness[i] < 0 {
+			seeking = append(seeking, i)
+		}
+	}
+	witnesses := make([][]bool, len(seeking))
+	for k := range witnesses {
+		witnesses[k] = make([]bool, len(states))
 	}
 	errs := make([]error, len(states)*len(live))
 	parallelFor(e.workers, len(states), func(_, j int) {
@@ -405,18 +411,16 @@ func (e *explorer[S]) evaluate(states []S, base int) {
 		for i, r := range sys.recoverables {
 			goals[i][j] = r.goal(states[j])
 		}
-		for i, r := range sys.reachables {
-			if e.reachWitness[i] < 0 {
-				witnesses[i][j] = r.goal(states[j])
-			}
+		for k, i := range seeking {
+			witnesses[k][j] = sys.reachables[i].goal(states[j])
 		}
 	})
 	for i := range goals {
 		e.g.goal[i] = append(e.g.goal[i], goals[i]...)
 	}
 	for j := range states {
-		for i := range witnesses {
-			if witnesses[i][j] && e.reachWitness[i] < 0 {
+		for k, i := range seeking {
+			if witnesses[k][j] && e.reachWitness[i] < 0 {
 				e.reachWitness[i] = index32(base + j)
 			}
 		}
