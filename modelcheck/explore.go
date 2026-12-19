@@ -243,17 +243,22 @@ func (e *explorer[S]) run(maxDepth int) {
 			return
 		}
 		chunk := max(1, e.workers*chunkNodesPerWorker)
-		if e.stopViolation || e.stopProperty != "" {
+		if e.workers <= 1 && (e.stopViolation || e.stopProperty != "") {
 			chunk = 1
 		}
 		for lo := 0; lo < len(cur); lo += chunk {
 			hi := min(lo+chunk, len(cur))
-			next = e.expandChunk(cur[lo:hi], levelStart+lo, next)
+			merged := hi - lo
+			if e.stopViolation || e.stopProperty != "" {
+				next, merged = e.expandStopChunk(cur[lo:hi], levelStart+lo, next)
+			} else {
+				next = e.expandChunk(cur[lo:hi], levelStart+lo, next)
+			}
 			// Release the expanded states now rather than at the end of the
 			// level: they are the bulk of the live heap.
 			clear(cur[lo:hi])
 			if e.stopped() {
-				e.finishFrontier(levelStart + hi)
+				e.finishFrontier(levelStart + lo + merged)
 				return
 			}
 		}
@@ -279,6 +284,54 @@ func (e *explorer[S]) expandChunk(states []S, base int, next []S) []S {
 	}
 	e.evaluate(next[nextBase:], len(e.g.parent)-(len(next)-nextBase))
 	return next
+}
+
+// expandStopChunk delays failures and merges one node at a time, so work
+// beyond the stopping node has no effect on the partial graph.
+func (e *explorer[S]) expandStopChunk(states []S, base int, next []S) ([]S, int) {
+	out := make([][]succ[S], len(states))
+	var fail *workerPanic
+	expandAll := func() {
+		parallelFor(e.workers, len(states), func(w, i int) {
+			out[i] = e.expand(states[i], &e.bufs[w])
+		})
+	}
+	if e.workers <= 1 || len(states) <= 1 {
+		// parallelFor calls expand directly here, so any panic is the model's
+		// own (possibly a *workerPanic from a nested Explore) and must pass
+		// through unchanged.
+		expandAll()
+	} else {
+		// parallelFor re-raises the lowest failing item as a *workerPanic after
+		// every earlier item has finished. Hold it until the merge reaches
+		// that item: a stop before then means the item was never needed.
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					var ok bool
+					fail, ok = r.(*workerPanic)
+					if !ok {
+						panic(r)
+					}
+				}
+			}()
+			expandAll()
+		}()
+	}
+	for i := range out {
+		if fail != nil && i == fail.item {
+			panic(fail)
+		}
+		nextBase := len(next)
+		e.merge(base+i, out[i], &next)
+		out[i] = nil
+		e.g.edgeStart = append(e.g.edgeStart, offset32(len(e.g.edgeTo)))
+		e.evaluate(next[nextBase:], len(e.g.parent)-(len(next)-nextBase))
+		if e.stopped() {
+			return next, i + 1
+		}
+	}
+	return next, len(states)
 }
 
 // expand yields every successor of s. It must not touch shared mutable
