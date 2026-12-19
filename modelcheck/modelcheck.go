@@ -187,6 +187,11 @@ type Options struct {
 	StopOnViolation bool
 	// StopOnProperty stops after the named invariant fails or reachable goal holds.
 	StopOnProperty string
+	// With either stop option set, states are expanded one at a time, so the
+	// run stops right after the state whose successors trigger the stop and
+	// the partial result is the same for every Workers value. Workers then
+	// only spreads the property checks on the new states each expansion
+	// finds; the expansions themselves run one after another.
 
 	// Workers is how many goroutines expand states concurrently. 0 means
 	// runtime.GOMAXPROCS(0). Results are identical for every value; 1 runs
