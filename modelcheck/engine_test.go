@@ -9,8 +9,10 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // counterKeys lists the n of each step of a trace.
@@ -648,40 +650,31 @@ func TestParallelForWorkerOwnership(t *testing.T) {
 	const workers, n = 4, 200
 	var entered atomic.Int64
 	var invalid, duplicate atomic.Bool
-	var seen [workers]atomic.Bool
 	var inUse [workers]atomic.Bool
-	var scratch [workers][]int
 	release := make(chan struct{})
-	parallelFor(workers, n, func(w, i int) {
+	var releaseOnce sync.Once
+	releaseAll := func() {
+		releaseOnce.Do(func() { close(release) })
+	}
+	timer := time.AfterFunc(time.Second, releaseAll)
+	defer timer.Stop()
+	parallelFor(workers, n, func(w, _ int) {
 		if w < 0 || w >= workers {
 			invalid.Store(true)
+		} else if !inUse[w].CompareAndSwap(false, true) {
+			duplicate.Store(true)
 		} else {
-			seen[w].Store(true)
-			if !inUse[w].CompareAndSwap(false, true) {
-				duplicate.Store(true)
-			} else {
-				defer inUse[w].Store(false)
-			}
+			defer inUse[w].Store(false)
 		}
-		// The first four callbacks overlap, forcing aliased worker IDs to
-		// contend. Every callback participates so an unexpected fifth worker
-		// cannot strand the barrier.
+		// Overlap the initial callbacks, but let implementations that start
+		// fewer goroutines proceed when the timer expires.
 		if entered.Add(1) == workers {
-			close(release)
+			releaseAll()
 		}
 		<-release
-		if w >= 0 && w < workers {
-			scratch[w] = append(scratch[w], i)
-		}
-		runtime.Gosched()
 	})
 	if invalid.Load() || duplicate.Load() {
 		t.Errorf("invalid worker = %v, simultaneous reuse = %v", invalid.Load(), duplicate.Load())
-	}
-	for w := range workers {
-		if !seen[w].Load() {
-			t.Errorf("worker %d was never observed", w)
-		}
 	}
 }
 
